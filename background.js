@@ -53,13 +53,13 @@ async function createSpaceButton() {
       },
       themeIcons: [
         {
-          "dark": "skin/images/archive_light.svg",
-          "light": "skin/images/archive_dark.svg",
+          "dark": "skin/images/archive_dark.svg",
+          "light": "skin/images/archive_light.svg",
           "size": 16
         },
         {
-          "dark": "skin/images/archive_light.svg",
-          "light": "skin/images/archive_dark.svg",
+          "dark": "skin/images/archive_dark.svg",
+          "light": "skin/images/archive_light.svg",
           "size": 32
         }
       ]
