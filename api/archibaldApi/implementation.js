@@ -85,6 +85,34 @@ async function ensureSpecialSubfolder(parent, name, flag)
   return f;
 }
 
+const STORE_MBOX = "@mozilla.org/msgstore/berkeleystore;1";
+const STORE_MAILDIR = "@mozilla.org/msgstore/maildirstore;1";
+
+function getDefaultStoreContractID() {
+  try {
+    const pref = Services.prefs.getStringPref("mail.serverDefaultStoreContractID", STORE_MBOX);
+    if (pref === STORE_MAILDIR || pref === STORE_MBOX) {
+      return pref;
+    }
+  } catch (_) {}
+  return STORE_MBOX;
+}
+
+function isServerMaildir(server) {
+  if (!server) return false;
+  try {
+    const storeId = server.getStringValue("storeContractID");
+    if (storeId === STORE_MAILDIR) return true;
+    if (storeId === STORE_MBOX) return false;
+  } catch (_) {}
+  try {
+    if (server.msgStore && server.msgStore.storeType === "maildir") {
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 // We need to make sure the mbox layout is correct to move messages to folders
 function forceMboxLayoutFix(folder)
 {
@@ -187,20 +215,20 @@ async function ensureSubfolder(parent, name)
 
     try { f = f.QueryInterface(Ci.nsIMsgFolder); } catch (_) {}
 
-    // Ensure Mbox Layout is correct for local accounts
+    // Ensure storage layout is correct for local accounts (mbox fix only applies to berkeleystore)
     try
     {
         const server = f.server;
         const isLocalish = server && (server.type === "none" || server.type === "pop3");
 
-        if (isLocalish)
+        if (isLocalish && !isServerMaildir(server))
         {
-          // Await the synchronous fix to ensure disk operations finish
+          // Await the synchronous fix to ensure disk operations finish (mbox only)
           await forceMboxLayoutFix(f);
         }
         else
         {
-          // Non-local accounts: just ensure storage/DB exists if it's a local folder
+          // Maildir or non-local accounts: rely on Thunderbird's native storage creation
           try
           {
               const local = f.QueryInterface(Ci.nsIMsgLocalMailFolder);
@@ -480,13 +508,65 @@ async function hasExistingMailStructure(dirFile)
   return false;
 }
 
-// Handle multiple store type while exploring existing local folders
-async function detectStoreType(dirFile)
+// Scan an existing Maildir directory tree into [{ name, children }]
+function scanMaildirDiskTree(dir, depth = 0)
 {
-  // Very simple heuristic:
-  // - If we see maildir-like "cur/new/tmp" directories anywhere -> maildir
-  // - Else -> Berkeley mbox
-  let sawMaildir = false;
+  if (!dir || !dir.exists() || !dir.isDirectory() || depth > 12)
+    return [];
+
+  const map = Object.create(null);
+  const entries = dir.directoryEntries;
+  while (entries.hasMoreElements())
+  {
+    const f = entries.getNext().QueryInterface(Ci.nsIFile);
+    const leaf = f.leafName;
+
+    if (!f.isDirectory() || leaf.startsWith("."))
+      continue;
+
+    if (leaf === "cur" || leaf === "new" || leaf === "tmp")
+      continue;
+
+    if (leaf.endsWith(".sbd"))
+    {
+      const base = leaf.substring(0, leaf.length - 4);
+      if (!map[base])
+        map[base] = { name: base, children: [] };
+      map[base].children = scanMaildirDiskTree(f, depth + 1);
+      continue;
+    }
+
+    // Check if this directory is a Maildir folder (contains cur/new/tmp)
+    let isMaildirFolder = false;
+    try
+    {
+      const subIt = f.directoryEntries;
+      while (subIt.hasMoreElements())
+      {
+        const sub = subIt.getNext().QueryInterface(Ci.nsIFile);
+        if (sub.isDirectory() && (sub.leafName === "cur" || sub.leafName === "new" || sub.leafName === "tmp"))
+        {
+          isMaildirFolder = true;
+          break;
+        }
+      }
+    }
+    catch (_) {}
+
+    if (isMaildirFolder && !map[leaf])
+    {
+      map[leaf] = { name: leaf, children: [] };
+    }
+  }
+
+  return Object.values(map);
+}
+
+// Handle multiple store type while exploring existing local folders
+function containsMaildirSubdirs(dirFile, depth = 0)
+{
+  if (!dirFile || !dirFile.exists() || !dirFile.isDirectory() || depth > 4)
+    return false;
 
   const entries = dirFile.directoryEntries;
   while (entries.hasMoreElements())
@@ -496,17 +576,26 @@ async function detectStoreType(dirFile)
       continue;
 
     const name = entry.leafName;
+    if (name.startsWith("."))
+      continue;
+
     if (name === "cur" || name === "new" || name === "tmp")
-    {
-      sawMaildir = true;
-      break;
-    }
+      return true;
+
+    if (containsMaildirSubdirs(entry, depth + 1))
+      return true;
   }
 
-  if (sawMaildir)
-    return "@mozilla.org/msgstore/maildirstore;1";
+  return false;
+}
 
-  return "@mozilla.org/msgstore/berkeleystore;1";
+async function detectStoreType(dirFile)
+{
+  // If we see maildir-like "cur/new/tmp" directories anywhere in the tree -> maildir
+  if (containsMaildirSubdirs(dirFile))
+    return STORE_MAILDIR;
+
+  return STORE_MBOX;
 }
 
 // Finds a subfolder of rootFolder by name, ignoring case (so it matches both Inbox and inbox, etc.).
@@ -1890,19 +1979,20 @@ this.archibaldApi = class extends ExtensionAPI {
             console.log("[Archibald] - Searching storeID.");
             let defaultStoreID;
             if (!hasExistingMail) {
-                // For a brand-new repo, force Berkeley mbox.
-                defaultStoreID = "@mozilla.org/msgstore/berkeleystore;1";
+                // For a brand-new repo, follow Thunderbird's configured default store (maildir or mbox).
+                defaultStoreID = getDefaultStoreContractID();
             } else {
                 // For an existing repo you're importing, detect what it is.
                 defaultStoreID = await detectStoreType(filespec);
             }
             srv.setStringValue("storeContractID", defaultStoreID);
             srv.emptyTrashOnExit = true;
+            const useMaildir = (defaultStoreID === STORE_MAILDIR);
 
             // This is a fresh repository
             if (!hasExistingMail)
             {
-                console.log("[Archibald] - No existing local folder found at location, creating repository from scratch.");
+                console.log("[Archibald] - No existing local folder found at location, creating repository from scratch (" + defaultStoreID + ").");
 
                 // Ensure the repo dir is truly empty before TB initializes it
                 const it = filespec.directoryEntries;
@@ -1924,17 +2014,18 @@ this.archibaldApi = class extends ExtensionAPI {
 
                 // We must get the folder object again after saving account info, ensuring we have the latest persistent object.
                 let trash = root.getChildNamed("Trash") || root.getChildNamed("Corbeille");
-                if (trash)
+                if (trash && !useMaildir)
                     await forceMboxLayoutFix(trash);
 
-                // Proactively create "Archives" parent. The helper will ensure the mbox file is created.
+                // Proactively create "Archives" parent.
                 console.log("[Archibald] - Proactively creating Archives parent folder, ignore following error if any.");
                 let archives = await ensureSubfolder(root, "Archives");
 
                 // Make it pretty
                 if (archives)
                 {
-                    await forceMboxLayoutFix(archives);
+                    if (!useMaildir)
+                        await forceMboxLayoutFix(archives);
                     try {
                         archives.setFlag ? archives.setFlag(F.Archive) : (archives.flags |= F.Archive);
                     } catch (_) {}
@@ -1948,10 +2039,70 @@ this.archibaldApi = class extends ExtensionAPI {
                 await sleep(100);
             }
             // We found an old archive to import here
+            else if (useMaildir)
+            {
+                console.log("[Archibald] - Existing Maildir structure detected, importing natively.");
+                srv.setStringValue("storeContractID", STORE_MAILDIR);
+                srv.localPath = filespec;
+                srv.setStringValue("directory", filespec.path);
+                try { srv.setStringValue("directory-rel", ""); } catch (e) {
+                    console.warn("[Archibald] - Could not clear directory-rel:", e);
+                }
+                srv.valid = false;
+
+                account = MailServices.accounts.createAccount();
+                account.incomingServer = srv;
+                srv.valid = true;
+                MailServices.accounts.saveAccountInfo();
+
+                try {
+                    const rootMsgFolder = srv.rootMsgFolder.QueryInterface(Ci.nsIMsgFolder);
+
+                    try {
+                        srv.msgStore?.discoverSubFolders(rootMsgFolder, true);
+                    } catch (e) {
+                        console.warn("[Archibald] - discoverSubFolders failed:", e);
+                    }
+                    try {
+                        rootMsgFolder.getSubFolders(true);
+                    } catch (e) {
+                        console.warn("[Archibald] - getSubFolders failed:", e);
+                    }
+
+                    const diskTree = scanMaildirDiskTree(filespec);
+                    const F = Ci.nsMsgFolderFlags;
+                    const archivesNode = diskTree.find(n => n.name === "Archives");
+                    let archives;
+
+                    if (archivesNode) {
+                        archives = await ensureSubfolder(rootMsgFolder, "Archives");
+                        if (archives) {
+                            try {
+                                archives.setFlag ? archives.setFlag(F.Archive) : (archives.flags |= F.Archive);
+                            } catch (_) {}
+                            await buildTbFoldersFromTree(archives, archivesNode.children);
+                        }
+                        diskTree.splice(diskTree.indexOf(archivesNode), 1);
+                    } else {
+                        archives = await ensureSubfolder(rootMsgFolder, "Archives");
+                        if (archives) {
+                            try {
+                                archives.setFlag ? archives.setFlag(F.Archive) : (archives.flags |= F.Archive);
+                            } catch (_) {}
+                        }
+                    }
+
+                    await buildTbFoldersFromTree(rootMsgFolder, diskTree);
+                    await rebuildFolderDBs(rootMsgFolder);
+                } catch (e) {
+                    console.error("[Archibald] - Maildir import process failed:", e);
+                }
+            }
+            // We found an old mbox archive to import here
             else
             {
                 // Prepare server object, but keep it invalid for now.
-                srv.setStringValue("storeContractID", "@mozilla.org/msgstore/berkeleystore;1");
+                srv.setStringValue("storeContractID", STORE_MBOX);
                 srv.localPath = filespec;
                 srv.setStringValue("directory", filespec.path);
                 try { srv.setStringValue("directory-rel", ""); } catch (e) {
