@@ -88,7 +88,13 @@ async function ensureSpecialSubfolder(parent, name, flag)
 const STORE_MBOX = "@mozilla.org/msgstore/berkeleystore;1";
 const STORE_MAILDIR = "@mozilla.org/msgstore/maildirstore;1";
 
-function getDefaultStoreContractID() {
+function getDefaultStoreContractID(originalAccount = null) {
+  try {
+    const accountStore = originalAccount?.incomingServer?.getStringValue("storeContractID");
+    if (accountStore === STORE_MAILDIR || accountStore === STORE_MBOX) {
+      return accountStore;
+    }
+  } catch (_) {}
   try {
     const pref = Services.prefs.getStringPref("mail.serverDefaultStoreContractID", STORE_MBOX);
     if (pref === STORE_MAILDIR || pref === STORE_MBOX) {
@@ -1979,10 +1985,10 @@ this.archibaldApi = class extends ExtensionAPI {
             console.log("[Archibald] - Searching storeID.");
             let defaultStoreID;
             if (!hasExistingMail) {
-                // For a brand-new repo, follow Thunderbird's configured default store (maildir or mbox).
-                defaultStoreID = getDefaultStoreContractID();
+                // Nouveau dossier vierge : suivre le format de la boîte (ou le format par défaut Thunderbird).
+                defaultStoreID = getDefaultStoreContractID(originalAccount);
             } else {
-                // For an existing repo you're importing, detect what it is.
+                // Dossier existant : s'adapter au format de l'ancien dossier (mbox ou maildir) pour la rétrocompatibilité.
                 defaultStoreID = await detectStoreType(filespec);
             }
             srv.setStringValue("storeContractID", defaultStoreID);
