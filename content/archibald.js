@@ -556,8 +556,19 @@ async function getAccountsReadyToArchive()
 
 async function saveAndPrepare()
 {
-  // If the given path is different than the stored path, then we need to remove the previous local account first
-  const currentPath = document.getElementById("localFolderPath").value;
+  // If custom local folder is checked but path is empty, uncheck it and continue with default local folders
+  const useCustomCb = document.getElementById("useCustomLocalFolder");
+  const pathInput = document.getElementById("localFolderPath");
+  const currentPath = (pathInput?.value || "").trim();
+  if (pathInput && pathInput.value !== currentPath) {
+    pathInput.value = currentPath;
+  }
+  if (useCustomCb && useCustomCb.checked && !currentPath) {
+    archibaldLog("Custom local folder checked with empty path, unchecking automatically.");
+    useCustomCb.checked = false;
+    useCustomLocalFolderChanged();
+  }
+
   // Current account id
   const dropdown = document.getElementById("mailboxDropdown");
   const selectedOption = dropdown.options[dropdown.selectedIndex];
@@ -586,18 +597,29 @@ document.getElementById("save").addEventListener("click", async () =>
   // Disable form
   readyArchibaldWindow();
 
-  // Save form, get local folders ready
-  await saveAndPrepare();
+  try
+  {
+    // Save form, get local folders ready
+    await saveAndPrepare();
 
-  // Display confirm messages
-  const useCustomLocalFolder = document.getElementById("useCustomLocalFolder").checked;
-  if(!useCustomLocalFolder)
-    displayArchibaldMessage("Paramètres sauvegardés.");
-  else
-    displayArchibaldMessage("Paramètres sauvegardés et compte local mis à jour.");
-
-  // Enable form
-  resetArchibaldWindow();
+    // Display confirm messages
+    const useCustomLocalFolder = document.getElementById("useCustomLocalFolder").checked;
+    if(!useCustomLocalFolder)
+      displayArchibaldMessage("Paramètres sauvegardés.");
+    else
+      displayArchibaldMessage("Paramètres sauvegardés et compte local mis à jour.");
+  }
+  catch (err)
+  {
+    console.error("[Archibald] - Erreur lors de la sauvegarde:", err);
+    archibaldLog("Error during save: " + (err?.message || err));
+    displayArchibaldMessage("Erreur lors de la sauvegarde : " + (err?.message || err));
+  }
+  finally
+  {
+    // Enable form
+    resetArchibaldWindow();
+  }
 });
 
 // Boutton Archiver
@@ -606,35 +628,35 @@ document.getElementById("archive").addEventListener("click", async () =>
   // Prepare window style, disable controls
   readyArchibaldWindow();
 
-  // Save form, prepare local folders
-  await saveAndPrepare();
-
-  // Get the selected account from the form
-  const mailboxDropdown = document.getElementById("mailboxDropdown");
-  const selectedMailbox = mailboxDropdown.options[mailboxDropdown.selectedIndex];
-  const selectedAccountId = JSON.parse(selectedMailbox.value).accountId;
-  const accounts = await browser.accounts.list();
-  const account = accounts.find(acc => acc.id === selectedAccountId);
-  if (!account)
-    throw new Error("Account not found.");
-
-  //  Get the selected account folders and date from the form
-  const storedFolders = await browser.storage.local.get(selectedAccountId);
-  const storedFoldersForSelectedAccount = storedFolders[selectedAccountId];
-  const selectedDate = document.getElementById("until");
-  let cutoffDate;
-  if (selectedDate && selectedDate.value)
-  {
-    const [y, m, d] = selectedDate.value.split("-").map(Number);
-    cutoffDate = new Date(y, m - 1, d, 23, 59, 59, 999);
-  }
-  else
-  {
-    cutoffDate = new Date();
-  }
-
   try
   {
+    // Save form, prepare local folders
+    await saveAndPrepare();
+
+    // Get the selected account from the form
+    const mailboxDropdown = document.getElementById("mailboxDropdown");
+    const selectedMailbox = mailboxDropdown.options[mailboxDropdown.selectedIndex];
+    const selectedAccountId = JSON.parse(selectedMailbox.value).accountId;
+    const accounts = await browser.accounts.list();
+    const account = accounts.find(acc => acc.id === selectedAccountId);
+    if (!account)
+      throw new Error("Account not found.");
+
+    //  Get the selected account folders and date from the form
+    const storedFolders = await browser.storage.local.get(selectedAccountId);
+    const storedFoldersForSelectedAccount = storedFolders[selectedAccountId];
+    const selectedDate = document.getElementById("until");
+    let cutoffDate;
+    if (selectedDate && selectedDate.value)
+    {
+      const [y, m, d] = selectedDate.value.split("-").map(Number);
+      cutoffDate = new Date(y, m - 1, d, 23, 59, 59, 999);
+    }
+    else
+    {
+      cutoffDate = new Date();
+    }
+
     // Find the local account of this profile
     const localAccount = await getAccountLocalAccount(account, true);
     if(localAccount)
@@ -657,19 +679,22 @@ document.getElementById("archive").addEventListener("click", async () =>
   }
   catch (error)
   {
-    console.error("[Archibald] - An error occurred: "+error.message);
+    console.error("[Archibald] - An error occurred: " + (error?.message || error));
+    archibaldLog("Error during archive: " + (error?.message || error));
   }
+  finally
+  {
+    // Reset window style
+    resetArchibaldWindow();
+    setTimeout(() => {
+      if(archiveCount > 0)
+        displayArchibaldMessage("Archivage terminé ! " + archiveCount + " messages déplacés.");
+      else
+        displayArchibaldMessage("Aucun message à archiver.");
 
-  // Reset window style
-  resetArchibaldWindow();
-  setTimeout(() => {
-    if(archiveCount > 0)
-      displayArchibaldMessage("Archivage terminé ! " + archiveCount + " messages déplacés.");
-    else
-      displayArchibaldMessage("Aucun message à archiver.");
-
-    archiveCount = 0;
-  }, 200);
+      archiveCount = 0;
+    }, 200);
+  }
 });
 
 function displayArchibaldMessage(message)

@@ -265,15 +265,21 @@ async function getAccountLocalAccount(originalAccount, forceCreation) {
 
       archibaldLog("No local account found for: " + originalAccount.name);
       if (forceCreation) {
-        archibaldLog("Creating custom local account for: " + originalAccount.name);
-        const path = customPath;
+        const path = (customPath || "").trim();
         if (!path) {
-          archibaldLog("User needs to choose a target folder for " + originalAccount.name);
-          if (typeof alert === "function" && typeof document !== "undefined") {
-            alert("Choisissez un dossier local");
+          archibaldLog("Custom local folder path is empty for " + originalAccount.name + ", falling back to default local account.");
+          if (typeof document !== "undefined") {
+            const cb = document.getElementById("useCustomLocalFolder");
+            if (cb && cb.checked) {
+              cb.checked = false;
+              if (typeof useCustomLocalFolderChanged === "function") {
+                useCustomLocalFolderChanged();
+              }
+            }
           }
-          throw new Error("Dossier local personnalisé non configuré pour le compte « " + originalAccount.name + " ».");
+          return await getDefaultLocalAccount();
         }
+        archibaldLog("Creating custom local account for: " + originalAccount.name);
         const newLocalAccountName = await browser.archibaldApi.createCustomLocalFolder(originalAccount.id, path);
         archibaldLog("Created local account: " + newLocalAccountName);
 
