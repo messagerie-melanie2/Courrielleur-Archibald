@@ -140,6 +140,46 @@ function translateFolderPathToFrench(rawPath, leafFolderName = null) {
   return translatedParts.join("/");
 }
 
+function isBoitePartageeSegment(segment) {
+  if (!segment || typeof segment !== "string") return false;
+  return decodeLegacyFolderName(segment).trim().toLowerCase() === "boite partagée";
+}
+
+function isEntrantBalpFolder(folder) {
+  if (!folder || !folder.path) return false;
+  const parts = decodeLegacyFolderName(folder.path).split("/").filter(Boolean);
+  return parts.length === 2 && isBoitePartageeSegment(parts[0]);
+}
+
+function isAccountBalp(account, rootFolders) {
+  return Boolean(
+    account?.identities?.some(id => id?.email?.includes(".-.")) ||
+    (Array.isArray(rootFolders) && rootFolders.some(f => isBoitePartageeSegment(f.name)))
+  );
+}
+
+// Converts a raw IMAP folder path into the simplified French local archive relative path.
+// For BALP accounts:
+//   /Boite partagée/<uid_balp>           -> /Courrier entrant
+//   /Boite partagée/<uid_balp>/Sub/Leaf  -> /Sub/Leaf
+function getTargetLocalRelativePath(rawPath, leafFolderName = null) {
+  if (!rawPath || typeof rawPath !== "string") return "";
+  const parts = rawPath.split("/").filter(Boolean);
+  if (parts.length >= 2 && isBoitePartageeSegment(parts[0])) {
+    if (parts.length === 2) {
+      return "/Courrier entrant";
+    }
+    const subParts = parts.slice(2).map((part, idx, arr) => {
+      if (leafFolderName && idx === arr.length - 1) {
+        return getFrenchFolderName(leafFolderName);
+      }
+      return getFrenchFolderName(part);
+    });
+    return "/" + subParts.join("/");
+  }
+  return translateFolderPathToFrench(rawPath, leafFolderName);
+}
+
 function parsePairs(str) {
   return (str || "").split("|").filter(Boolean).map(entry => {
     const [id, ...rest] = entry.split(",");
@@ -297,14 +337,14 @@ async function getAccountLocalAccount(originalAccount, forceCreation) {
   }
 }
 
-async function createLocalFolder(folder, localAccountId, parentPath, storedFolders) {
-  const storedList = storedFolders || [];
+function isFolderInStoredList(folder, storedList) {
   const decodedFolderPath = decodeLegacyFolderName(folder.path);
   const decodedFolderName = decodeLegacyFolderName(folder.name);
   const frenchFolderName = getFrenchFolderName(folder.name);
   const frenchFolderPath = translateFolderPathToFrench(folder.path, folder.name);
+  const targetRelPath = getTargetLocalRelativePath(folder.path, folder.name);
 
-  const isFolderChecked = storedList.some(f =>
+  return storedList.some(f =>
     f.name === folder.name ||
     decodeLegacyFolderName(f.name) === decodedFolderName ||
     getFrenchFolderName(f.name) === frenchFolderName ||
@@ -312,36 +352,31 @@ async function createLocalFolder(folder, localAccountId, parentPath, storedFolde
     sanitizeFolderName(getFrenchFolderName(f.name)) === sanitizeFolderName(frenchFolderName) ||
     f.path === folder.path ||
     decodeLegacyFolderName(f.path) === decodedFolderPath ||
-    translateFolderPathToFrench(f.path, f.name) === frenchFolderPath
+    translateFolderPathToFrench(f.path, f.name) === frenchFolderPath ||
+    getTargetLocalRelativePath(f.path, f.name) === targetRelPath
   );
+}
 
-  async function hasCheckedDescendants(currentFolder) {
-    const subFolders = await browser.folders.getSubFolders(currentFolder.id);
-    for (const sub of subFolders) {
-      const decodedSubPath = decodeLegacyFolderName(sub.path);
-      const decodedSubName = decodeLegacyFolderName(sub.name);
-      const frenchSubName = getFrenchFolderName(sub.name);
-      const frenchSubPath = translateFolderPathToFrench(sub.path, sub.name);
-      if (storedList.some(f =>
-        f.name === sub.name ||
-        decodeLegacyFolderName(f.name) === decodedSubName ||
-        getFrenchFolderName(f.name) === frenchSubName ||
-        sanitizeFolderName(f.name) === sanitizeFolderName(sub.name) ||
-        sanitizeFolderName(getFrenchFolderName(f.name)) === sanitizeFolderName(frenchSubName) ||
-        f.path === sub.path ||
-        decodeLegacyFolderName(f.path) === decodedSubPath ||
-        translateFolderPathToFrench(f.path, f.name) === frenchSubPath
-      )) {
-        return true;
-      }
-      if (await hasCheckedDescendants(sub)) {
-        return true;
-      }
+async function hasCheckedDescendants(currentFolder, storedList) {
+  const subFolders = await browser.folders.getSubFolders(currentFolder.id);
+  for (const sub of subFolders) {
+    if (isFolderInStoredList(sub, storedList)) {
+      return true;
     }
-    return false;
+    if (await hasCheckedDescendants(sub, storedList)) {
+      return true;
+    }
   }
+  return false;
+}
 
-  const needsToBeCreated = isFolderChecked || await hasCheckedDescendants(folder);
+async function createLocalFolder(folder, localAccountId, parentPath, storedFolders) {
+  const storedList = storedFolders || [];
+  const decodedFolderName = decodeLegacyFolderName(folder.name);
+  const frenchFolderName = getFrenchFolderName(folder.name);
+
+  const isFolderChecked = isFolderInStoredList(folder, storedList);
+  const needsToBeCreated = isFolderChecked || await hasCheckedDescendants(folder, storedList);
 
   if (needsToBeCreated) {
     const sanitizedFolderName = sanitizeFolderName(frenchFolderName || decodedFolderName || folder.name);
@@ -365,25 +400,71 @@ async function createAccountLocalFolders(account, localAccount, pendingFolders) 
     return;
   }
 
-  await browser.archibaldApi.createArchiveLocalFolder(localAccount.id, sanitizeFolderName(account.name), "");
-  const parentPath = sanitizeFolderName(account.name) + "/";
+  const storedList = pendingFolders ? pendingFolders : (storedData?.[account.id] || []);
+  const accountFolderName = sanitizeFolderName(account.name);
+  await browser.archibaldApi.createArchiveLocalFolder(localAccount.id, accountFolderName, "");
+  const parentPath = accountFolderName + "/";
 
   const folders = await browser.folders.getSubFolders(account.id);
+  const isBalp = isAccountBalp(account, folders);
   const hasExactBoitePartagee = folders.some(f => f.name === "Boite partagée");
+  const hasLegacyBoitePartageeArchive = isBalp
+    ? Boolean(await getLocalFolder(account, `Archives/${accountFolderName}/Boite partagée`))
+    : false;
   const blacklist = ["Archives", "Indésirables"];
+
   for (const folder of folders) {
     const decodedName = decodeLegacyFolderName(folder.name);
     const frenchName = getFrenchFolderName(folder.name);
     if (
-      !blacklist.includes(folder.name) &&
-      !blacklist.includes(decodedName) &&
-      !blacklist.includes(frenchName)
+      blacklist.includes(folder.name) ||
+      blacklist.includes(decodedName) ||
+      blacklist.includes(frenchName)
     ) {
-      if (hasExactBoitePartagee && decodedName === "Boite partagée" && folder.name !== "Boite partagée") {
+      continue;
+    }
+
+    if (hasExactBoitePartagee && isBoitePartageeSegment(folder.name) && folder.name !== "Boite partagée") {
+      continue;
+    }
+
+    // Pour une BALP sans archive héritée sous "Boite partagée", on reproduit l'arborescence simplifiée :
+    // - Ignorer le conteneur "Boite partagée" et le "/INBOX" racine inutilisé
+    // - Créer le dossier entrant BALP en tant que "Courrier entrant" à la racine du compte
+    // - Remonter ses sous-dossiers directement à la racine du compte
+    if (isBalp && !hasLegacyBoitePartageeArchive) {
+      if (folder.path === "/INBOX" || frenchName === "Courrier entrant") {
+        const inboxSubs = await browser.folders.getSubFolders(folder.id);
+        for (const sub of inboxSubs) {
+          await createLocalFolder(sub, localAccount.id, parentPath, storedList);
+        }
         continue;
       }
-      await createLocalFolder(folder, localAccount.id, parentPath, pendingFolders ? pendingFolders : storedData[account.id]);
+
+      if (isBoitePartageeSegment(folder.name)) {
+        const bpSubs = await browser.folders.getSubFolders(folder.id);
+        for (const entrantFolder of bpSubs) {
+          if (isFolderInStoredList(entrantFolder, storedList)) {
+            await browser.archibaldApi.createArchiveLocalFolder(localAccount.id, "Courrier entrant", parentPath);
+          }
+          const entrantSubs = await browser.folders.getSubFolders(entrantFolder.id);
+          for (const sub of entrantSubs) {
+            const subDecoded = decodeLegacyFolderName(sub.name);
+            const subFrench = getFrenchFolderName(sub.name);
+            if (
+              !blacklist.includes(sub.name) &&
+              !blacklist.includes(subDecoded) &&
+              !blacklist.includes(subFrench)
+            ) {
+              await createLocalFolder(sub, localAccount.id, parentPath, storedList);
+            }
+          }
+        }
+        continue;
+      }
     }
+
+    await createLocalFolder(folder, localAccount.id, parentPath, storedList);
   }
 }
 
@@ -455,6 +536,29 @@ async function getLocalFolder(originalAccount, targetPath) {
   }
 }
 
+async function resolveTargetArchiveFolder(account, rawPath, leafFolderName = null) {
+  const accountFolderName = sanitizeFolderName(account.name);
+  const simplifiedRelPath = getTargetLocalRelativePath(rawPath, leafFolderName);
+  const legacyRelPath = translateFolderPathToFrench(rawPath, leafFolderName);
+
+  const simplifiedFullPath = `Archives/${accountFolderName}${simplifiedRelPath}`;
+  const legacyFullPath = `Archives/${accountFolderName}${legacyRelPath}`;
+
+  let targetFolder = await getLocalFolder(account, simplifiedFullPath);
+  if (targetFolder) {
+    return { targetFolder, localFolderPath: simplifiedFullPath };
+  }
+
+  if (legacyFullPath !== simplifiedFullPath) {
+    targetFolder = await getLocalFolder(account, legacyFullPath);
+    if (targetFolder) {
+      return { targetFolder, localFolderPath: legacyFullPath };
+    }
+  }
+
+  return { targetFolder: null, localFolderPath: simplifiedFullPath };
+}
+
 async function setDefaultFoldersForAccount(accountId) {
   const account = await browser.accounts.get(accountId);
   archibaldLog("Setting default folders for account: " + accountId);
@@ -494,11 +598,11 @@ async function setDefaultFoldersForAccount(accountId) {
       !greylist.includes(decodedName) &&
       !greylist.includes(frenchName)
     ) {
-      if (decodedName !== "Boite partagée") {
+      if (!isBoitePartageeSegment(decodedName)) {
         archibaldLog("Collecting default folder:", folder.name);
 
         selectedFolders.push({
-          name: frenchName || folder.name,
+          name: isEntrantBalpFolder(folder) ? "Courrier entrant" : (frenchName || folder.name),
           path: folder.path,
           id: folder.id,
           accountId: folder.accountId,
@@ -524,10 +628,7 @@ async function localyArchivePendingMessages(messages, account, currentPath) {
   const sourceFolderName = getFrenchFolderName(messages[0]?.folderName) || getFrenchFolderName(fallbackFolderName);
   let archiveCount = 0;
 
-  const frenchPath = translateFolderPathToFrench(currentPath, messages[0]?.folderName);
-  const localFolderPath = `Archives/${sanitizeFolderName(account.name)}${frenchPath}`;
-
-  let targetFolder = await getLocalFolder(account, localFolderPath);
+  let { targetFolder, localFolderPath } = await resolveTargetArchiveFolder(account, currentPath, messages[0]?.folderName);
   if (!targetFolder) {
     archibaldLog(`Target local folder not found: ${localFolderPath}, creating it now...`);
     const localAccount = await getAccountLocalAccount(account, true);

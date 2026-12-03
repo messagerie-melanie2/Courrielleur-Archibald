@@ -450,14 +450,9 @@ async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account
     return 0;
   }
 
-  // localFolderPath is like /Folder1/Sub1/Sub2
-  const frenchSourcePath = translateFolderPathToFrench(sourceFolder.path, sourceFolder.name);
-  const localFolderPath = `Archives/${sanitizeFolderName(account.name)}${frenchSourcePath}`;
-  //logLocalFolders();
-  // We need to find the local folder by matching the true source folder path with the local folders names
-  // because local folder ids might be abstracted by thunderbird in some cases
-  // Like so: "/Archives/8f990b22/Courrier entrant"
-  let targetFolder = await getLocalFolder(account, localFolderPath);
+  // We need to find the local folder by matching the simplified BALP/French path,
+  // with fallback on legacy "Boite partagée" path if it already exists on disk.
+  let { targetFolder, localFolderPath } = await resolveTargetArchiveFolder(account, sourceFolder.path, sourceFolder.name);
   if (!targetFolder)
   {
     archibaldLog(`Target local folder not found: ${localFolderPath}, creating it now...`);
