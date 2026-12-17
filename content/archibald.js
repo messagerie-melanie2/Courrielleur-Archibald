@@ -2,16 +2,14 @@ let archiveCount = 0;
 let pendingMode = false;
 
 // List all available accounts
-async function populateInboxDropdown()
-{
+async function populateInboxDropdown() {
   const dropdown = document.getElementById("mailboxDropdown");
   dropdown.innerHTML = "";
 
   const accounts = await browser.accounts.list();
 
   for (const account of accounts) {
-    if(account.type == "imap")
-    {
+    if (account.type == "imap") {
       const option = document.createElement("option");
       option.value = JSON.stringify({
         accountId: account.id
@@ -26,11 +24,9 @@ async function populateInboxDropdown()
 populateInboxDropdown();
 
 // Set the extension version dynamically from manifest.json
-function displayExtensionVersion()
-{
+function displayExtensionVersion() {
   const versionLabel = document.getElementById("versionLabel");
-  if (versionLabel)
-  {
+  if (versionLabel) {
     const manifest = browser.runtime.getManifest();
     versionLabel.textContent = `v${manifest.version}`;
   }
@@ -40,16 +36,13 @@ displayExtensionVersion();
 let isProcessingPending = false;
 
 // Check and process any pending messages from Thunderbird core
-async function checkAndProcessPendingMessages()
-{
+async function checkAndProcessPendingMessages() {
   if (isProcessingPending)
     return;
 
-  try
-  {
+  try {
     const { thunderbirdRequest } = await browser.storage.local.get("thunderbirdRequest");
-    if (thunderbirdRequest && Array.isArray(thunderbirdRequest.messages) && thunderbirdRequest.messages.length)
-    {
+    if (thunderbirdRequest && Array.isArray(thunderbirdRequest.messages) && thunderbirdRequest.messages.length) {
       archibaldLog("Pending data received from background.js (tab active):");
       thunderbirdRequest.messages.forEach((msg, index) => {
         archibaldLog(`Message[${index}]: id=${msg.messageId}, folderURI=${msg.folderURI}, folderName=${msg.folderName}, accountId=${msg.accountId}`);
@@ -64,8 +57,7 @@ async function checkAndProcessPendingMessages()
       await processPendingMessages(messagesToProcess);
     }
   }
-  catch (ex)
-  {
+  catch (ex) {
     archibaldLog("Error checking pending messages: " + ex.message);
   }
 }
@@ -73,9 +65,9 @@ async function checkAndProcessPendingMessages()
 // Dynamicly adjust date and day counts
 document.addEventListener("DOMContentLoaded", async () => {
   // Create listeners for form actions
-  document.getElementById("btSelectNewLocalFolder").addEventListener("click", () => {selectNewLocalFolder();});
-  document.getElementById("useCustomLocalFolder").addEventListener("change", () => {useCustomLocalFolderChanged();});
-  document.getElementById("btRemoveCustomLocalFolder").addEventListener("click", () => {removeCustomLocalFolder();});
+  document.getElementById("btSelectNewLocalFolder").addEventListener("click", () => { selectNewLocalFolder(); });
+  document.getElementById("useCustomLocalFolder").addEventListener("change", () => { useCustomLocalFolderChanged(); });
+  document.getElementById("btRemoveCustomLocalFolder").addEventListener("click", () => { removeCustomLocalFolder(); });
   document.getElementById("showWindowOnManualArchive").addEventListener("change", async (e) => {
     await browser.storage.local.set({ showWindowOnManualArchive: e.target.checked });
   });
@@ -120,47 +112,39 @@ window.addEventListener("focus", () => {
   checkAndProcessPendingMessages();
 });
 
-async function processPendingMessages(messages)
-{
-  if (!messages || messages.length === 0)
-  {
+async function processPendingMessages(messages) {
+  if (!messages || messages.length === 0) {
     displayArchibaldMessage("");
     return;
   }
 
   isProcessingPending = true;
-  try
-  {
+  try {
     readyArchibaldWindow();
     const archiveCount = await processArchiveMessages(messages);
     setTimeout(() => {
       resetArchibaldWindow();
-      if (archiveCount > 0)
-      {
+      if (archiveCount > 0) {
         document.getElementById("statusLabel").textContent = "Archivage terminé ! " + archiveCount + " messages déplacés.";
       }
-      else
-      {
+      else {
         document.getElementById("statusLabel").textContent = "Aucun message à archiver.";
       }
     }, 200);
 
     await browser.storage.local.set({ "thunderbirdRequest": [] });
   }
-  catch (err)
-  {
+  catch (err) {
     archibaldLog("Error in processPendingMessages: " + (err?.message || err));
     console.error("Error in processPendingMessages:", err);
     resetArchibaldWindow();
   }
-  finally
-  {
+  finally {
     isProcessingPending = false;
   }
 }
 
-async function selectedAccountChanged(accountId = null)
-{
+async function selectedAccountChanged(accountId = null) {
   // Reload folder list
   loadFolderListForSelectedAccount(accountId);
 
@@ -169,10 +153,8 @@ async function selectedAccountChanged(accountId = null)
 }
 
 // Load folder list for the selected account (create it if necessary)
-async function loadFolderListForSelectedAccount(accountId = null)
-{
-  if(accountId == null)
-  {
+async function loadFolderListForSelectedAccount(accountId = null) {
+  if (accountId == null) {
     archibaldLog("Loading folder list for selected account.");
     const selectedMailbox = document.getElementById("mailboxDropdown").selectedOptions[0];
     accountId = JSON.parse(selectedMailbox.value).accountId;
@@ -180,23 +162,19 @@ async function loadFolderListForSelectedAccount(accountId = null)
   else
     archibaldLog("Loading folder list for pending messages account.");
 
-  try
-  {
+  try {
     const storedData = await browser.storage.local.get(accountId);
 
-    if (storedData[accountId])
-    {
+    if (storedData[accountId]) {
       const folderNames = storedData[accountId].map(f => f.name).join(", ");
       archibaldLog(`Using stored folder list for account ${accountId}: ${folderNames}`);
     }
-    else
-    {
+    else {
       archibaldLog(`No folder list found for ${accountId}, generating default list.`);
       await setDefaultFoldersForAccount(accountId);
     }
   }
-  catch (err)
-  {
+  catch (err) {
     console.error("Error handling account selection:", err);
   }
 }
@@ -207,21 +185,18 @@ document.getElementById("mailboxDropdown").addEventListener("change", selectedAc
 
 
 // Custom zip archive logic
-async function downloadAsZip(folders, cutoffDate)
-{
+async function downloadAsZip(folders, cutoffDate) {
   const cutoffTimestamp = cutoffDate.getTime();
   const zip = new JSZip();
   let archiveCount = 0;
 
-  for (const folder of folders)
-  {
+  for (const folder of folders) {
     const messages = await browser.messages.list(folder.id);
     const messagesToArchive = messages.messages.filter(msg => {
       return new Date(msg.date).getTime() < cutoffTimestamp;
     });
 
-    for (const msg of messagesToArchive)
-    {
+    for (const msg of messagesToArchive) {
       const msgDate = new Date(msg.date);
       const year = msgDate.getFullYear().toString();
 
@@ -249,10 +224,9 @@ async function downloadAsZip(folders, cutoffDate)
   archibaldLog(`${archiveCount} messages exported in one archive.`);
 }
 
-function useCustomLocalFolderChanged()
-{
+function useCustomLocalFolderChanged() {
   const div = document.getElementById("localFolderPathDiv");
-  const cb  = document.getElementById("useCustomLocalFolder");
+  const cb = document.getElementById("useCustomLocalFolder");
 
   div.style.display = cb.checked ? "block" : "none";
 }
@@ -263,28 +237,22 @@ function useCustomLocalFolderChanged()
  *	@return	true si ok, false si erreur
  *
  */
-async function selectNewLocalFolder()
-{
-  try
-  {
+async function selectNewLocalFolder() {
+  try {
     const paths = await messenger.archibaldApi.showFilePicker({
       mode: "openFolder",
       title: "Choisissez un dossier"
     });
-    if (Array.isArray(paths) && paths.length > 0)
-    {
+    if (Array.isArray(paths) && paths.length > 0) {
       const selectedPath = paths[0];
 
       // Check if selected folder conflicts with existing accounts (especially default Local Folders)
       const conflict = await messenger.archibaldApi.checkLocalFolderConflict(selectedPath);
-      if (conflict && conflict.isConflict)
-      {
-        if (conflict.isDefaultLocal)
-        {
+      if (conflict && conflict.isConflict) {
+        if (conflict.isDefaultLocal) {
           alert("Ce dossier est déjà utilisé par Thunderbird pour les Dossiers locaux. Pour utiliser les Dossiers locaux, désactivez simplement l'option \"Dossier personnalisé\".");
         }
-        else
-        {
+        else {
           alert(`Ce dossier est déjà utilisé par le compte « ${conflict.accountName || "existant"} ». Veuillez en choisir un autre.`);
         }
         return false;
@@ -293,13 +261,11 @@ async function selectNewLocalFolder()
       document.getElementById("localFolderPath").value = selectedPath;
       archibaldLog("Chose new local folder path: " + selectedPath);
     }
-    else
-    {
+    else {
       console.warn("No folder selected or picker cancelled.");
     }
   }
-  catch (ex)
-  {
+  catch (ex) {
     archibaldLog("Error in selectNewLocalFolder: " + ex.message);
     alert(ex.message || ex);
     return false;
@@ -307,44 +273,42 @@ async function selectNewLocalFolder()
 
   return true;
 }
-function validateNewLocalPath(path)
-{
-    try {
-        var bValid = true;
-        var item = null;
-        var iter = rep.directoryEntries;
-        while (iter.hasMoreElements()) {
-            bValid = false;
-            item = iter.getNext();
-            item = item.QueryInterface(Ci.nsIFile);
-            if (item.isDirectory()) {
-                bValid = eu.philoux.localfolder.ValidRepLocal(item);
-                if (bValid) {
-                    break;
-                }
-            } else if (item.isFile()) {
-                var tab = item.leafName.split(".");
-                if (tab.length) {
-                    if ("msf" == tab[tab.length - 1]) {
-                        bValid = true;
-                        break;
-                    }
-                }
-            }
+function validateNewLocalPath(path) {
+  try {
+    var bValid = true;
+    var item = null;
+    var iter = rep.directoryEntries;
+    while (iter.hasMoreElements()) {
+      bValid = false;
+      item = iter.getNext();
+      item = item.QueryInterface(Ci.nsIFile);
+      if (item.isDirectory()) {
+        bValid = eu.philoux.localfolder.ValidRepLocal(item);
+        if (bValid) {
+          break;
         }
-        return bValid;
-    } catch (ex) {
-        return false;
+      } else if (item.isFile()) {
+        var tab = item.leafName.split(".");
+        if (tab.length) {
+          if ("msf" == tab[tab.length - 1]) {
+            bValid = true;
+            break;
+          }
+        }
+      }
     }
+    return bValid;
+  } catch (ex) {
     return false;
+  }
+  return false;
 }
 
 
 
 
 
-async function removeCustomLocalFolder()
-{
+async function removeCustomLocalFolder() {
   archibaldLog("Local folder removal process started");
 
   // Retrieve selected account using selectedMailBox in form
@@ -357,8 +321,7 @@ async function removeCustomLocalFolder()
   const localAccount = await getAccountLocalAccount(account, false);
 
   // If we found a localAccount, and if it is not the default local account, remove it
-  if(localAccount && !isLocalAccountDefault(localAccount))
-  {
+  if (localAccount && !isLocalAccountDefault(localAccount)) {
     archibaldLog("Found a non default local account to remove");
     // Remove the local account link to the selected mailbox
     await messenger.archibaldApi.removeCustomLocalFolder(localAccount.id);
@@ -367,11 +330,10 @@ async function removeCustomLocalFolder()
     // Reset path in the local store
     resetAccountLocalFolderPath(localAccount.id);
     // Display success on the form
-    displayArchibaldMessage("Le compte local a bien été supprimé du profil.");
-    archibaldLog("Local account successfully removed");
+    displayArchibaldMessage("Lien vers le dossier local mis à jour.");
+    archibaldLog("Local account successfully updated");
   }
-  else
-  {
+  else {
     // No account to remove found, let's simply clean up the form
     resetAccountLocalFolderPathByPath(document.getElementById("localFolderPath").value);
     document.getElementById("localFolderPath").value = "";
@@ -387,16 +349,14 @@ async function removeCustomLocalFolder()
 }
 
 // Returns true if the local account is the default local account
-function isLocalAccountDefault(localAccount)
-{
-  if(localAccount.name.includes("Local - "))
+function isLocalAccountDefault(localAccount) {
+  if (localAccount.name.includes("Local - "))
     return false;
   return true;
 }
 
 // New code to archive by folder instead of by year
-async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account, localAccount)
-{
+async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account, localAccount) {
   archibaldLog("Archiving messages from folder: " + sourceFolder.name + " before: " + cutoffDate);
   let archiveCount = 0;
 
@@ -444,8 +404,7 @@ async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account
 
   archibaldLog(`${messagesToArchive.length} messages eligible for archiving in "${sourceFolder.name}".`);
 
-  if (messagesToArchive.length === 0)
-  {
+  if (messagesToArchive.length === 0) {
     archibaldLog(`0 messages archived from ${sourceFolder.name}.`);
     return 0;
   }
@@ -453,16 +412,13 @@ async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account
   // We need to find the local folder by matching the simplified BALP/French path,
   // with fallback on legacy "Boite partagée" path if it already exists on disk.
   let { targetFolder, localFolderPath } = await resolveTargetArchiveFolder(account, sourceFolder.path, sourceFolder.name);
-  if (!targetFolder)
-  {
+  if (!targetFolder) {
     archibaldLog(`Target local folder not found: ${localFolderPath}, creating it now...`);
     const resolvedLocalAccount = localAccount || await getAccountLocalAccount(account, true);
-    if (resolvedLocalAccount)
-    {
+    if (resolvedLocalAccount) {
       const parts = localFolderPath.split("/").filter(Boolean);
       let parentPath = "";
-      for (let i = 1; i < parts.length; i++)
-      {
+      for (let i = 1; i < parts.length; i++) {
         const partName = sanitizeFolderName(getFrenchFolderName(parts[i]) || parts[i]);
         await browser.archibaldApi.createArchiveLocalFolder(resolvedLocalAccount.id, partName, parentPath);
         parentPath += partName + "/";
@@ -470,17 +426,15 @@ async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account
       targetFolder = await getLocalFolder(account, localFolderPath);
     }
   }
-  if (!targetFolder)
-  {
+  if (!targetFolder) {
     archibaldLog("Target local folder not found: " + localFolderPath);
     throw new Error(`Dossier local cible introuvable pour "${localFolderPath}". Veuillez d'abord cliquer sur Enregistrer pour créer la structure locale.`);
   }
 
-  archibaldLog("Archiving to local folder: "+targetFolder.path);
+  archibaldLog("Archiving to local folder: " + targetFolder.path);
 
   // Move the selected messages
-  for (const msg of messagesToArchive)
-  {
+  for (const msg of messagesToArchive) {
     await browser.messages.move([msg.id], targetFolder.id);
     archiveCount++;
   }
@@ -494,8 +448,7 @@ async function localyArchiveMessagesBeforeDate(sourceFolder, cutoffDate, account
 
 
 // Archive folder messages before cutoffDate
-async function archiveMessagesBeforeDate(folder, cutoffDate)
-{
+async function archiveMessagesBeforeDate(folder, cutoffDate) {
   archibaldLog("Archiving folder: " + folder.name + " - before: " + cutoffDate);
 
   const cutoffTimestamp = cutoffDate.getTime();
@@ -507,8 +460,7 @@ async function archiveMessagesBeforeDate(folder, cutoffDate)
 
   let archiveCount = 0;
   // Call thunderbird archiving logic
-  for (const msg of messagesToArchive)
-  {
+  for (const msg of messagesToArchive) {
     await browser.messages.archive([msg.id]);
     archiveCount++;
   }
@@ -518,19 +470,16 @@ async function archiveMessagesBeforeDate(folder, cutoffDate)
 }
 
 // Cleanup message name to store localy
-function sanitizeFilename(name)
-{
+function sanitizeFilename(name) {
   return name.replace(/[\\/:*?"<>|]/g, "_").substring(0, 100);
 }
 
-async function getOrCreateSubfolder(baseDirHandle, name)
-{
+async function getOrCreateSubfolder(baseDirHandle, name) {
   return await baseDirHandle.getDirectoryHandle(name, { create: true });
 }
 
 // Create localAccount tree using Archibald form but don't archive
-async function getAccountsReadyToArchive()
-{
+async function getAccountsReadyToArchive() {
   // Get the selected account from the form
   const mailboxDropdown = document.getElementById("mailboxDropdown");
   const selectedMailbox = mailboxDropdown.options[mailboxDropdown.selectedIndex];
@@ -542,15 +491,13 @@ async function getAccountsReadyToArchive()
 
   // Find the local account of this profile
   const localAccount = await getAccountLocalAccount(account, true);
-  if(localAccount)
-  {
+  if (localAccount) {
     // Create folder hierarchy of selected account under found localAccount
     await createAccountLocalFolders(account, localAccount);
   }
 }
 
-async function saveAndPrepare()
-{
+async function saveAndPrepare() {
   // If custom local folder is checked but path is empty, uncheck it and continue with default local folders
   const useCustomCb = document.getElementById("useCustomLocalFolder");
   const pathInput = document.getElementById("localFolderPath");
@@ -571,8 +518,7 @@ async function saveAndPrepare()
   // Per-account localFolderPath
   const { localFolderPaths } = await browser.storage.local.get("localFolderPaths");
   const oldPath = findPath(localFolderPaths || "", accountId);
-  if(oldPath && oldPath != currentPath)
-  {
+  if (oldPath && oldPath != currentPath) {
     // Remove old account bind to setup new one
     await removeCustomLocalFolder();
     // removeCustomLocalFolder is removing the path, lets just reset it
@@ -587,44 +533,38 @@ async function saveAndPrepare()
 }
 
 // Save button
-document.getElementById("save").addEventListener("click", async () =>
-{
+document.getElementById("save").addEventListener("click", async () => {
   // Disable form
   readyArchibaldWindow();
 
-  try
-  {
+  try {
     // Save form, get local folders ready
     await saveAndPrepare();
 
     // Display confirm messages
     const useCustomLocalFolder = document.getElementById("useCustomLocalFolder").checked;
-    if(!useCustomLocalFolder)
+    if (!useCustomLocalFolder)
       displayArchibaldMessage("Paramètres sauvegardés.");
     else
       displayArchibaldMessage("Paramètres sauvegardés et compte local mis à jour.");
   }
-  catch (err)
-  {
+  catch (err) {
     console.error("[Archibald] - Erreur lors de la sauvegarde:", err);
     archibaldLog("Error during save: " + (err?.message || err));
     displayArchibaldMessage("Erreur lors de la sauvegarde : " + (err?.message || err));
   }
-  finally
-  {
+  finally {
     // Enable form
     resetArchibaldWindow();
   }
 });
 
 // Boutton Archiver
-document.getElementById("archive").addEventListener("click", async () =>
-{
+document.getElementById("archive").addEventListener("click", async () => {
   // Prepare window style, disable controls
   readyArchibaldWindow();
 
-  try
-  {
+  try {
     // Save form, prepare local folders
     await saveAndPrepare();
 
@@ -642,47 +582,39 @@ document.getElementById("archive").addEventListener("click", async () =>
     const storedFoldersForSelectedAccount = storedFolders[selectedAccountId];
     const selectedDate = document.getElementById("until");
     let cutoffDate;
-    if (selectedDate && selectedDate.value)
-    {
+    if (selectedDate && selectedDate.value) {
       const [y, m, d] = selectedDate.value.split("-").map(Number);
       cutoffDate = new Date(y, m - 1, d, 23, 59, 59, 999);
     }
-    else
-    {
+    else {
       cutoffDate = new Date();
     }
 
     // Find the local account of this profile
     const localAccount = await getAccountLocalAccount(account, true);
-    if(localAccount)
-    {
-      for (const folder of storedFoldersForSelectedAccount)
-      {
-        try
-        {
+    if (localAccount) {
+      for (const folder of storedFoldersForSelectedAccount) {
+        try {
           // For each folder, move the messages to it's corresponding folder
           // Move messages to their corresponding local folder
           archiveCount += await localyArchiveMessagesBeforeDate(folder, cutoffDate, account, localAccount);
         }
-        catch (folderError)
-        {
+        catch (folderError) {
           console.error(`[Archibald] - An error occurred on folder "${folder?.name}": ` + (folderError?.message || folderError));
           archibaldLog(`Error archiving folder "${folder?.name}": ` + (folderError?.message || folderError));
         }
       }
     }
   }
-  catch (error)
-  {
+  catch (error) {
     console.error("[Archibald] - An error occurred: " + (error?.message || error));
     archibaldLog("Error during archive: " + (error?.message || error));
   }
-  finally
-  {
+  finally {
     // Reset window style
     resetArchibaldWindow();
     setTimeout(() => {
-      if(archiveCount > 0)
+      if (archiveCount > 0)
         displayArchibaldMessage("Archivage terminé ! " + archiveCount + " messages déplacés.");
       else
         displayArchibaldMessage("Aucun message à archiver.");
@@ -692,16 +624,14 @@ document.getElementById("archive").addEventListener("click", async () =>
   }
 });
 
-function displayArchibaldMessage(message)
-{
+function displayArchibaldMessage(message) {
   document.getElementById("statusLabel").textContent = message;
 }
 
 // Find a local account, given it's pretty name
 
 
-async function resetAccountLocalFolderPath(accountId)
-{
+async function resetAccountLocalFolderPath(accountId) {
   // Get the current stored mapping string
   const stored = await browser.storage.local.get("localFolderPaths");
   const oldLocalFolderPaths = stored.localFolderPaths || "";
@@ -716,10 +646,8 @@ async function resetAccountLocalFolderPath(accountId)
   await browser.storage.local.set({ localFolderPaths: newLocalFolderPaths });
 }
 
-async function resetAccountLocalFolderPathByPath(pathToRemove)
-{
-  if (!pathToRemove)
-  {
+async function resetAccountLocalFolderPathByPath(pathToRemove) {
+  if (!pathToRemove) {
     console.warn("resetAccountLocalFolderPathByPath: no path provided");
     return;
   }
@@ -739,8 +667,7 @@ async function resetAccountLocalFolderPathByPath(pathToRemove)
   await browser.storage.local.set({ localFolderPaths: newLocalFolderPaths });
 }
 
-async function storeFormValues()
-{
+async function storeFormValues() {
   // base values
   const days = document.getElementById("days").value;
   const useCustomLocalFolderChecked = document.getElementById("useCustomLocalFolder").checked;
@@ -778,16 +705,14 @@ async function storeFormValues()
 }
 
 // Synchronize the 'until' date input from the 'days' number input
-function updateDateFromDays()
-{
+function updateDateFromDays() {
   const daysInput = document.getElementById("days");
   const dateInput = document.getElementById("until");
   if (!daysInput || !dateInput)
     return;
 
   const daysVal = parseInt(daysInput.value, 10);
-  if (!isNaN(daysVal))
-  {
+  if (!isNaN(daysVal)) {
     const targetDate = new Date();
     targetDate.setDate(targetDate.getDate() - daysVal);
     const year = targetDate.getFullYear();
@@ -798,15 +723,13 @@ function updateDateFromDays()
 }
 
 // Synchronize the 'days' number input from the 'until' date input
-function updateDaysFromDate()
-{
+function updateDaysFromDate() {
   const daysInput = document.getElementById("days");
   const dateInput = document.getElementById("until");
   if (!daysInput || !dateInput)
     return;
 
-  if (dateInput.value)
-  {
+  if (dateInput.value) {
     const [y, m, d] = dateInput.value.split("-").map(Number);
     const selected = new Date(y, m - 1, d);
     const now = new Date();
@@ -819,10 +742,8 @@ function updateDaysFromDate()
 }
 
 // Restore the Archibald form from local storage
-async function restoreFormFromLocalStorage()
-{
-  try
-  {
+async function restoreFormFromLocalStorage() {
+  try {
     // Current account id
     const dropdown = document.getElementById("mailboxDropdown");
     const selectedOption = dropdown.options[dropdown.selectedIndex];
@@ -839,8 +760,7 @@ async function restoreFormFromLocalStorage()
 
     // Fallback to legacy single value if no per-account entry exists
     let useCustomLocalFolder = toBool(perAccountFlagToken, null);
-    if (useCustomLocalFolder === null)
-    {
+    if (useCustomLocalFolder === null) {
       const legacy = await browser.storage.local.get("useCustomLocalFolder");
       useCustom = toBool(legacy.useCustomLocalFolder, false);
     }
@@ -863,15 +783,13 @@ async function restoreFormFromLocalStorage()
     // Show/hide local folder UI
     useCustomLocalFolderChanged();
   }
-  catch (e)
-  {
+  catch (e) {
     archibaldLog("restoreFormFromLocalStorage failed: " + (e && e.message ? e.message : e));
   }
 }
 
 // Prepare window for archiving
-function readyArchibaldWindow()
-{
+function readyArchibaldWindow() {
   const progressContainer = document.getElementById("progressContainer");
   progressContainer.style.display = "block";
   document.getElementById("save").disabled = true;
@@ -881,8 +799,7 @@ function readyArchibaldWindow()
 }
 
 // Reset window state
-function resetArchibaldWindow()
-{
+function resetArchibaldWindow() {
   // Hide Progress Bar and enable buttons
   document.getElementById("progressContainer").style.display = "none";
   document.getElementById("save").disabled = false;
@@ -892,15 +809,14 @@ function resetArchibaldWindow()
 
 // Close the window on cancel
 document.getElementById("cancel").addEventListener("click", async () => {
-    //await storeFormValues();
-    archibaldLog("Closing main window");
-    window.close();
-    pendingMode = false;
+  //await storeFormValues();
+  archibaldLog("Closing main window");
+  window.close();
+  pendingMode = false;
 });
 
-function archibaldLog(consoleString)
-{
-  console.log("[Archibald] - "+JSON.stringify(consoleString));
+function archibaldLog(consoleString) {
+  console.log("[Archibald] - " + JSON.stringify(consoleString));
   //document.getElementById("statusLabel").textContent = JSON.stringify(consoleString);
 }
 
@@ -935,15 +851,13 @@ document.getElementById("foldersButton").addEventListener("click", async () => {
 });
 
 // This catches the request from the iframe to hide it
-function hideArchibaldFolders()
-{
+function hideArchibaldFolders() {
   document.getElementById("folderSelectionDiv").style.display = "none";
   document.getElementById("foldersButton").disabled = false;
 }
 
 window.addEventListener("message", (event) => {
-  switch (event.data.action)
-  {
+  switch (event.data.action) {
     case "setArchibaldFoldersHeight":
       setArchibaldFolderHeight(event.data.height);
       break;
@@ -951,13 +865,12 @@ window.addEventListener("message", (event) => {
       hideArchibaldFolders();
       break;
     default:
-      archibaldLog("Warning: Used default case in 'addEventListener' with action "+event.data.action);
+      archibaldLog("Warning: Used default case in 'addEventListener' with action " + event.data.action);
       break;
   }
 });
 
-function setArchibaldFolderHeight()
-{
+function setArchibaldFolderHeight() {
   const iframe = document.getElementById("folderSelectionFrame");
   const newHeight = event.data.height;
   // Apply height but respect your max height

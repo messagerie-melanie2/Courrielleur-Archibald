@@ -41,13 +41,15 @@ function getAccountById(accountId)
 function sanitizeName(str)
 {
   let s = String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, ""); // strip accents
-  // allow only a-z, 0-9, hyphen, dot; turn everything else into hyphen
-  s = s.replace(/[^a-zA-Z0-9.-]+/g, "-")
+  // allow only a-z, 0-9, hyphen (no dots to avoid IPv4/numeric-TLD URI errors in createIncomingServer)
+  s = s.replace(/[^a-zA-Z0-9-]+/g, "-")
        .replace(/-+/g, "-")               // collapse hyphens
-       .replace(/^[.-]+|[.-]+$/g, "")     // trim leading/trailing dots/hyphens
+       .replace(/^-+|-+$/g, "")           // trim leading/trailing hyphens
        .toLowerCase();
-  if (!/^[a-z0-9]/.test(s)) s = "x-" + s; // must start with alnum
-  if (s.length > 60) s = s.slice(0, 60);  // keep it short
+  if (s.length > 60) {
+    s = s.slice(0, 60).replace(/-+$/g, "");
+  }
+  if (!/^[a-z0-9]/.test(s)) s = s ? ("x-" + s) : "x-local"; // must start with alnum
   return s || "x-local";
 }
 
